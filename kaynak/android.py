@@ -1,0 +1,20 @@
+import os
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+exec(open('build.py',encoding='utf-8').read())
+def rep(s,a,b):
+    assert s.count(a)==1,(s.count(a),a); return s.replace(a,b)
+a=r('app.js')
+a=rep(a,"const pc = (p, b) => ","const pc = async (p, b) => { const j = JSON.parse(N.run(p, JSON.stringify(b || {}))); if (j.error) throw Error(j.error); return j; }, webPc = (p, b) => ")
+a=rep(a,"save = k => { store.set(k, D[k]);","save = k => { store.set(k, D[k]); if (k === 'timers') N.timers(JSON.stringify(D.timers));")
+a=rep(a,"function tick() {","function tick() {\n  if (document.hidden) return;                      // arka planda Android alarmı çalar")
+a=rep(a,"'Bu bilgisayarda uygulama açabilir, ses ve medyayı yönetebilirsin.' : 'Bilgisayardaki uygulamaları yönetemezsin; bunun için Jarvis, klasöründeki başlatıcıyla açılmalıdır.'","'Kullanıcının Android telefonunda çalışıyorsun: uygulama açabilir, ses, müzik ve feneri yönetebilir, alarm kurabilir, arama ve SMS hazırlayabilirsin. Zamanlayıcıların uygulama kapalıyken de çalar.' : ''")
+a=rep(a,"if (bridge) pc('info')","if (true) pc('info')")
+a=rep(a,"Tarayıcının adres çubuğundan izin ver.","Android ayarlarında Jarvis uygulamasına mikrofon izni ver.")
+a=rep(a,"'Tarayıcının konuşma tanıma servisine ulaşılamadı.'); }","'Konuşma tanıma servisine ulaşılamadı.'); } else if (e.error === 'language') { blocked = true; toast('Telefonda Türkçe konuşma tanıma yok. Google uygulamasından Türkçeyi ekle.'); }")
+a=rep(a,"/* ---------- Açılış ---------- */",r('android-post.js')+"\n/* ---------- Açılış ---------- */")
+a+="\nif (location.hash === '#dinle') setTimeout(() => window.jarvisAssist(), 1200);\n"
+p=r('page.html').replace('Tarayıcı, kotasız','Telefonun sesi, kotasız').replace('yalnızca bu tarayıcıda durur','yalnızca bu telefonda durur').replace('Ortak bilgisayarda kapat','Telefonu paylaşıyorsan kapat')
+a=a.replace('tarayıcı sesine geçtim','telefonun sesine geçtim').replace('bu tarayıcıdan silinecek','bu telefondan silinecek')
+h=p.replace('/*FONTS*/',font).replace('/*CSS*/',r('app.css')).replace('/*JS*/',"'use strict';\n"+r('core.js')+r('android-pre.js')+a)
+os.makedirs('../jarvis-android/assets',exist_ok=True)
+open('../jarvis-android/assets/index.html','w',encoding='utf-8').write(h); print('android',len(h))

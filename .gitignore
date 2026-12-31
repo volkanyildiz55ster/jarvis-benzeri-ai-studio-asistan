@@ -1,0 +1,15 @@
+# Gizli: APK imza anahtarı ve ortam dosyaları
+*.jks
+*.keystore
+imza-sifresi.txt
+.env*
+# Derleme çıktıları
+jarvis/index.html
+jarvis-android/assets/
+jarvis-android/build/
+*.apk
+*.idsig
+*.zip
+test/ekran/
+__pycache__/
+node_modules/
