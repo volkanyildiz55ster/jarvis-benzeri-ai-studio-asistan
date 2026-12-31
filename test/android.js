@@ -28,12 +28,12 @@ const pcm=Buffer.alloc(48000*3); for(let i=0;i<72000;i++) pcm.writeInt16LE(Math.
 
  const p=await mk({width:390,height:800},{hasTouch:true,isMobile:true,deviceScaleFactor:2});
  await p.route('https://appassets.androidplatform.net/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',path:ROOT+'/jarvis-android/assets/index.html'}));
- await p.addInitScript(()=>{localStorage.setItem('jarvis.key','"iyi"');localStorage.setItem('jarvis.settings',JSON.stringify({tts:'browser',fx:false}));window.NL=[];const c=n=>(...a)=>{NL.push([n,...a])};
+ await p.addInitScript(()=>{if(origin==='null')return;localStorage.setItem('jarvis.key','"iyi"');localStorage.setItem('jarvis.settings',JSON.stringify({fx:false}));window.NL=[];const c=n=>(...a)=>{NL.push([n,...a])};
   window.JarvisNative={canHear:()=>true,canSpeak:()=>true,listen:c('listen'),finish:c('finish'),cancel:c('cancel'),hush:c('hush'),browse:c('browse'),timers:c('timers'),say(id,t){NL.push(['say',id,t]);setTimeout(()=>jarvisSaid(id,'start'),50);setTimeout(()=>jarvisSaid(id,'end'),700)},save(...a){NL.push(['save',...a]);return 'İndirilenler/Jarvis'},run(k,a){NL.push(['run',k,a]);a=JSON.parse(a);return JSON.stringify(k==='stats'?{battery:81,ram:44,disk:60}:k==='open'&&a.app==='yok'?{error:'bulunamadı'}:{ok:true,apps:[]})}}});
  await p.goto('https://appassets.androidplatform.net/index.html'); await p.waitForTimeout(1500); const L=()=>p.evaluate(()=>NL);
  await p.tap('#mic'); await p.waitForTimeout(200); let l=(await L()).findLast(x=>x[0]==='listen'); ok('mikrofon yerel tanımayı açıyor',l&&l[2]===false);
  await p.evaluate(id=>{jarvisHear(id,'level','',.8);jarvisHear(id,'partial','feneri',0)},l[1]); ok('ara metin görünüyor',(await p.textContent('#sub'))==='feneri');
- await p.evaluate(id=>{jarvisHear(id,'final','fener aç',0);jarvisHear(id,'end','',0)},l[1]); await p.waitForFunction(()=>state==='speaking',null,{timeout:9000}); await p.waitForFunction(()=>state==='idle');
+ await p.evaluate(id=>{jarvisHear(id,'final','fener ve kalanları',0);jarvisHear(id,'end','',0)},l[1]); await p.waitForFunction(()=>state==='speaking',null,{timeout:9000}); await p.waitForFunction(()=>state==='idle');
  l=await L(); ok('fener, uygulama ve alarm çağrıldı',['control','open','clock'].every(k=>l.some(x=>x[0]==='run'&&x[1]===k))); ok('sistem alarmı kuruldu',l.some(x=>x[0]==='timers'&&x[1].includes('Çay'))); ok('telefon sesi okudu',l.some(x=>x[0]==='say'));
  const fr=reqs.find(q=>q.input.some?.(i=>i.type==='function_result')); ok('bulunmayan uygulama hatası',fr.input[2].is_error&&fr.input[2].result==='bulunamadı');
  const names=fr.tools.map(t=>t.name); ok('araç listesi',names.includes('alarm_kur')&&!names.includes('bilgisayar')); await p.waitForTimeout(500); await p.screenshot({path:D+'/c1.png'});
@@ -41,5 +41,13 @@ const pcm=Buffer.alloc(48000*3); for(let i=0;i<72000;i++) pcm.writeInt16LE(Math.
  await p.evaluate(()=>document.querySelector('#exp').onclick()); await p.waitForTimeout(400); ok('konuşma dosyası',(await L()).some(x=>x[0]==='save'&&x[2]==='text/plain'));
  await p.tap('#menuBtn'); ok('geri tuşu paneli kapatıyor',await p.evaluate(()=>jarvisBack()===true&&jarvisBack()===false)); await p.evaluate(()=>jarvisAssist()); ok('asistan tuşu dinletiyor',await p.evaluate(()=>state==='listening'));
  await p.evaluate(()=>{jarvisHear(NL.findLast(x=>x[0]==='listen')[1],'error','language',0)}); ok('dil eksik uyarısı',(await p.textContent('#toast')).includes('Türkçe konuşma tanıma'));
+
+ await p.evaluate(()=>{stopAll();S.speak=true;NL.length=0}); const nq=reqs.length; await p.evaluate(()=>send('Feneri aç.')); l=await L(); ok('fener anında, Gemini isteği yok',reqs.length===nq&&l.some(x=>x[1]==='control'&&x[2].includes('fener_ac'))&&l.some(x=>x[0]==='say'&&x[2]==='Fener açık.'));
+ ok('eski ayarlar hızlıya geçti',fr.generation_config.thinking_level==='minimal');
+ // akış sürerken ilk cümle konuşuluyor mu?
+ const early=await p.evaluate(async()=>{NL.length=0;const f=window.fetch;const enc=new TextEncoder();const ev=e=>enc.encode('data: '+JSON.stringify(e)+'\n\n');let closed=0;
+  window.fetch=async()=>new Response(new ReadableStream({async start(c){c.enqueue(ev({event_type:'interaction.created',interaction:{id:'s'}}));c.enqueue(ev({event_type:'step.start',index:0,step:{type:'model_output'}}));for(const t of ['Birinci cümle burada. ','İkinci ','cümle 3.5 puan aldı. ','Son cümle.']){c.enqueue(ev({event_type:'step.delta',index:0,delta:{type:'text',text:t}}));await new Promise(r=>setTimeout(r,500))}closed=performance.now();c.close()}}));
+  const t0=performance.now();let said=0;const o=JarvisNative.say;JarvisNative.say=(i,t)=>{said||=performance.now();o(i,t)};await send('akış');window.fetch=f;return{said:said-t0,closed:closed-t0,list:NL.filter(x=>x[0]==='say').map(x=>x[2]),state}});
+ console.log('  ilk ses',Math.round(early.said),'ms, metnin sonu',Math.round(early.closed),'ms',early.list); ok('metin bitmeden konuşuyor',early.said<400&&early.closed>1900&&early.list.join('|')==='Birinci cümle burada.|İkinci cümle 3.5 puan aldı.|Son cümle.'&&early.state==='idle');
  console.log('tarayıcı hataları:',errs); if(errs.length)process.exitCode=1; await b.close(); srv.kill();
 })().catch(e=>{console.error(e);process.exit(1)});

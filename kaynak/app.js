@@ -6,7 +6,9 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('jarvis.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('jarvis.' + k, JSON.stringify(v)); } catch { toast('Tarayıcı depolaması dolu ya da kapalı, bu değişiklik kaydedilmedi.'); } }
 };
-const S = Object.assign({ name: '', city: 'İstanbul', theme: 'arc', tts: 'gemini', voice: 'Charon', speak: true, loop: false, wake: false, fx: true, model: 'gemini-helium', think: 'low', imgModel: 'gemini-nano-banana-3' }, store.get('settings', {}));
+const S = Object.assign({ name: '', city: 'İstanbul', theme: 'arc', tts: 'browser', voice: 'Charon', speak: true, loop: false, wake: false, fx: true, model: 'gemini-helium', think: 'minimal', imgModel: 'gemini-nano-banana-3' }, store.get('settings', {}));
+if (S.v !== 2) { S.v = 2; S.think = 'minimal'; S.tts = 'browser'; }        // eski kurulumları hızlı ayarlara geçir
+let timing = null; const noMinimal = new Set(), depth = d => d === 'minimal' && noMinimal.has(S.model) ? 'low' : d;
 const D = { tasks: store.get('tasks', []), notes: store.get('notes', []), memory: store.get('memory', []), timers: store.get('timers', []) };
 let KEY = store.get('key', '') || sessionStorage.getItem('jarvis.key') || '';
 let history = store.get('history', []), prevId = store.get('prev', null), models = [];
@@ -195,7 +197,7 @@ const safeUrl = u => { u = new URL(/^[a-z][a-z\d+.-]*:/i.test(u) ? u : 'https://
 function addTimer(ms, label) { if (!(ms > 0) || ms > 366 * 864e5) throw Error('Süre geçersiz.'); const now = Date.now(); D.timers.push({ id: uid(), label, from: now, at: now + ms }); save('timers'); if (window.Notification && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); return { ok: true, biter: new Date(now + ms).toLocaleString('tr-TR') }; }
 const TOOLS = {
   web_ara: ['İnternette araştırıyor', 'Google’da güncel bilgi, haber, fiyat, skor, kişi veya olay araştırır.', O({ sorgu: str('Eksiksiz, tek başına anlaşılır araştırma sorusu') }), async (a, sig) => {
-    const j = await post({ model: S.model, store: false, input: a.sorgu, system_instruction: `Bugün ${new Date().toLocaleDateString('tr-TR')}. Google ile araştır, Türkçe ve olgulara dayalı kısa bir özet yaz.`, tools: [{ type: 'google_search' }], generation_config: { thinking_level: 'low' } }, sig);
+    const j = await post({ model: S.model, store: false, input: a.sorgu, system_instruction: `Bugün ${new Date().toLocaleDateString('tr-TR')}. Google ile araştır, Türkçe ve olgulara dayalı kısa bir özet yaz.`, tools: [{ type: 'google_search' }], generation_config: { thinking_level: depth('minimal') } }, sig);
     const src = new Map(), sug = []; for (const s of j.steps || []) { if (s.type === 'model_output') (s.content || []).forEach(c => (c.annotations || []).forEach(n => n.type === 'url_citation' && /^https?:/.test(n.url) && src.set(n.url, n.title || n.url))); if (s.type === 'google_search_result') (s.result || []).forEach(x => x.search_suggestions && sug.push(x.search_suggestions)); }
     if (src.size || sug.length) { const h = holo(`Kaynaklar<div class="src">${[...src].slice(0, 6).map(([u, t]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`).join('')}</div>`); if (sug[0]) { const f = el('iframe', 'sugg'); f.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox'); f.title = 'Google arama önerileri'; f.srcdoc = '<base target="_blank">' + sug[0]; h.append(f); } }
     return { ozet: outText(j) || 'Sonuç bulunamadı.', kaynaklar: [...src.values()].slice(0, 6) };
@@ -257,14 +259,15 @@ Zamanlayıcılar: ${l(D.timers, t => `${t.label}, ${new Date(t.at).toLocaleStrin
 }
 
 /* ---------- Bir tur konuşma ---------- */
-let run = null, atts = [];
+let run = null, lastCtl = null, atts = [];
 function stopAll() { run?.abort(); run = null; hush(); hear.stop(); setState('idle'); }
 async function send(text, files = []) {
   text = text.trim(); if (!text && !files.length) return; if (!KEY) { $('#hello').showModal(); return; }
-  stopAll(); audio(); const ctl = run = new AbortController(), sig = ctl.signal; addMe(text, files);
-  history.push({ r: 'user', t: text || '(dosya)' }); setState('thinking');
+  stopAll(); audio(); const ctl = run = lastCtl = new AbortController(), sig = ctl.signal; addMe(text, files); timing = { start: performance.now() };
+  history.push({ r: 'user', t: text || '(dosya)' }); if (!files.length && await quick(text, ctl)) return;
+  setState('thinking'); const v = S.speak ? voice() : null;
   const content = [...files.map(f => f.type === 'text' ? { type: 'text', text: `Dosya: ${f.name}\n${f.data}` } : { type: f.type, data: f.data, mime_type: f.mime_type }), { type: 'text', text: text || 'Bunu incele.' }];
-  const base = () => ({ model: S.model, system_instruction: system(), tools: tools(), generation_config: { thinking_level: S.think } });
+  const base = () => ({ model: S.model, system_instruction: system(), tools: tools(), generation_config: { thinking_level: depth(S.think) } });
   let prev = prevId, input = content, all = '', fresh = false;
   const recap = () => [...history.slice(0, -1).slice(-20).map(h => ({ type: h.r === 'user' ? 'user_input' : 'model_output', content: [{ type: 'text', text: h.t }] })), { type: 'user_input', content }];
   if (!prev && history.length > 1) input = recap();
@@ -273,14 +276,15 @@ async function send(text, files = []) {
       if (round === 9) throw Error('Bu iş çok fazla adım gerektirdi. Daha küçük parçalara bölüp tekrar iste.');
       let box = null, shown = '', raf = 0; const paint = () => { raf = 0; if (box) { const e = atEnd(); box.innerHTML = md(shown); down(e); } };
       let res; try {
-        res = await stream({ ...base(), input, ...(prev && { previous_interaction_id: prev }) }, sig, t => { if (sig.aborted) return; if (!box) { box = el('div', 'ai live'); log.append(box); } shown = t; raf ||= requestAnimationFrame(paint); });
+        res = await stream({ ...base(), input, ...(prev && { previous_interaction_id: prev }) }, sig, t => { if (sig.aborted) return; timing.text ||= performance.now(); if (!box) { box = el('div', 'ai live'); log.append(box); } shown = t; v?.feed(t); raf ||= requestAnimationFrame(paint); });
       } catch (e) {
         cancelAnimationFrame(raf); paint(); box?.classList.remove('live');
         if (round === 0 && prev && !fresh && !shown && (e.status === 404 || (e.status === 400 && /interaction/i.test(e.raw)))) { fresh = true; prev = null; input = recap(); round--; continue; }   // sunucudaki geçmiş silinmişse yereldekiyle sürdür
+        if (e.status === 400 && /think/i.test(e.raw) && !noMinimal.has(S.model) && depth(S.think) === 'minimal') { noMinimal.add(S.model); round--; continue; }
         throw e;
       }
       cancelAnimationFrame(raf); paint(); box?.classList.remove('live'); if (sig.aborted) return;
-      if (res.text) all += (all ? '\n\n' : '') + res.text; prev = res.id;
+      if (res.text) v?.feed(res.text, true), all += (all ? '\n\n' : '') + res.text; prev = res.id;
       if (!res.calls.length) { if (res.status === 'incomplete') toast('Yanıt uzunluk sınırında kesildi. “Devam et” diyebilirsin.'); break; }
       input = await Promise.all(res.calls.map(async c => {
         const t = TOOLS[c.name] || (pcOK && PC_TOOLS[c.name]), base = { type: 'function_result', name: c.name, call_id: c.id }; if (!t || c.bad) return { ...base, is_error: true, result: 'Araç ya da parametreler geçersiz.' };
@@ -288,29 +292,68 @@ async function send(text, files = []) {
         try { const r = await t[3](c.args || {}, sig); end(true); return { ...base, result: Array.isArray(r) ? r : JSON.stringify(r) }; } catch (e) { if (sig.aborted) throw e; end(false, `${t[0]}: ${e.message}`); return { ...base, is_error: true, result: e.message }; }
       })); if (sig.aborted) return;
     }
-    if (!all) all = 'Tamam.', addAi(all); prevId = prev; history.push({ r: 'ai', t: all }); keep(); run = null;
-    if (S.speak) await speak(all); else setState('idle');
+    if (!all) all = 'Tamam.', addAi(all), v?.feed(all, true); prevId = prev; history.push({ r: 'ai', t: all }); keep(); run = null;
+    if (v) { v.end(); await v.finished; if (ctl !== lastCtl) return; } else setState('idle');
     if (S.loop && state === 'idle' && !run && S.speak && !document.hidden) hear.command();
   } catch (e) {
     if (e.name === 'AbortError' || sig.aborted) { if (all) history.push({ r: 'ai', t: all }); prevId = null; keep(); return; }
-    run = null; history.pop(); keep(); setState('idle'); fx('off'); addErr(e, () => send(text, files));
+    run = null; hush(); history.pop(); keep(); setState('idle'); fx('off'); addErr(e, () => send(text, files));
   }
+}
+/* Basit komutlar Gemini'ye gitmeden anında yapılır. */
+async function quick(text, ctl) {
+  const q = text.toLocaleLowerCase('tr').replace(/[.,!?]/g, '').replace(/^(hey )?jarvis /, '').replace(/(^| )lütfen( |$)/, ' ').trim(); let m, reply = '', cmd = '';
+  if (/^saat kaç( oldu)?$/.test(q)) reply = `Saat ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}.`;
+  else if ((m = q.match(/^(\d+) (saniye|dakika|saat)(?:l[ıiuü]k)?(?: bir)? (?:zamanlayıcı|sayaç|geri sayım) (?:kur|başlat)$/))) { try { addTimer(m[1] * { saniye: 1e3, dakika: 6e4, saat: 36e5 }[m[2]], `${m[1]} ${m[2]}`); } catch { return false; } reply = `${m[1]} ${m[2]} başladı.`; }
+  else if (pcOK) {
+    const T = [[/^sesi (aç|yükselt|artır)$/, 'ses_ac', 'Sesi yükselttim.'], [/^sesi (kıs|azalt|düşür)$/, 'ses_kis', 'Sesi kıstım.'], [/^(sonraki|sıradaki) (şarkı|parça)(yı aç|ya geç)?$/, 'sonraki', 'Sıradaki parçaya geçtim.'], [/^önceki (şarkı|parça)(yı aç|ya geç)?$/, 'onceki', 'Önceki parçaya döndüm.'], ...(PC_TOOLS.telefon ? [[/^feneri? (aç|yak)$/, 'fener_ac', 'Fener açık.'], [/^feneri? (kapat|söndür)$/, 'fener_kapat', 'Feneri kapattım.']] : [])].find(t => t[0].test(q));
+    if (T) { [, cmd, reply] = T; try { await pc('control', { cmd }); } catch (e) { reply = e.message; } if (ctl.signal.aborted) return true; }
+  }
+  if (!reply) return false; Core.pulse(); fx('tool'); addAi(reply); history.push({ r: 'ai', t: reply }); prevId = null; keep(); run = null; timing.text = performance.now(); await speak(reply);
+  if (S.loop && S.speak && ctl === lastCtl && state === 'idle' && !document.hidden) hear.command(); return true;
 }
 const keep = () => { history = history.slice(-80); store.set('history', history); store.set('prev', prevId); };
 
 /* ---------- Konuşma sesi ---------- */
 let talkN = 0, srcs = [], an, meterRaf, endTalk;
-function hush() { talkN++; srcs.forEach(s => { try { s.stop(); } catch {} }); srcs = []; window.speechSynthesis?.cancel(); cancelAnimationFrame(meterRaf); endTalk?.(); endTalk = null; }
+function hush() { talkN++; ttsJobs.forEach(c => c.abort()); ttsJobs.clear(); wakeVoice?.(); wakeVoice = null; srcs.forEach(s => { try { s.stop(); } catch {} }); srcs = []; window.speechSynthesis?.cancel(); cancelAnimationFrame(meterRaf); endTalk?.(); endTalk = null; }
 function meter(node) { const b = new Uint8Array(node.frequencyBinCount); cancelAnimationFrame(meterRaf); (function f() { node.getByteFrequencyData(b); let s = 0; const o = []; for (let i = 0; i < 16; i++) { const v = b[2 + i * 3] / 255; o.push(v); s += v; } Core.level(s / 16 * 1.5); Core.bands(o); meterRaf = requestAnimationFrame(f); })(); }
-async function speak(text) {
-  hush(); const n = talkN; text = plain(text).slice(0, 1500); if (!text || !S.speak) { setState('idle'); return; } hear.pause(); setState('speaking');
-  try { if (S.tts === 'gemini' && KEY) { try { await sayGemini(text, n); } catch (e) { if (n !== talkN) return; toast(e.status === 429 ? 'Gemini ses kotası doldu, tarayıcı sesine geçtim.' : 'Gemini sesi alınamadı, tarayıcı sesine geçtim.'); await sayBrowser(text, n); } } else await sayBrowser(text, n); }
-  finally { if (n === talkN) { cancelAnimationFrame(meterRaf); setState('idle'); hear.resume(); } }
+const ttsJobs = new Set(); let wakeVoice;
+const useGemini = () => KEY && (S.tts === 'gemini' || (window.jarvisCanSay ? !jarvisCanSay() : !window.speechSynthesis || (speechSynthesis.getVoices().length > 0 && !speechSynthesis.getVoices().some(v => v.lang.startsWith('tr')))));
+function ttsAsk(text) {
+  const ctl = new AbortController(); ttsJobs.add(ctl);
+  const r = call('interactions?alt=sse', { model: 'gemini-3.8-flash-tts', store: false, stream: true, input: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style: 'sakin, kendinden emin, hafif esprili ve kibar bir asistan' }] }], response_format: { type: 'audio' }, generation_config: { speech_config: [{ voice: S.voice }] } }, ctl.signal);
+  r.catch(() => {}); return { r, ctl };
 }
-async function sayGemini(text, n) {
-  const ctl = new AbortController(), c = audio(); an ||= (() => { const a = c.createAnalyser(); a.fftSize = 256; a.smoothingTimeConstant = .7; a.connect(c.destination); return a; })();
-  const stopP = new Promise(r => endTalk = () => { ctl.abort(); r(); });
-  const r = await call('interactions?alt=sse', { model: 'gemini-3.8-flash-tts', store: false, stream: true, input: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style: 'sakin, kendinden emin, hafif esprili ve kibar bir asistan' }] }], response_format: { type: 'audio' }, generation_config: { speech_config: [{ voice: S.voice }] } }, ctl.signal);
+/* Metin gelirken cümle cümle konuşur; sıradaki cümlenin sesi öncekiler çalarken hazırlanır. */
+function voice() {
+  hush(); const n = talkN, jobs = []; let from = 0, total = 0, closed = false, gem = useGemini(), first = true, done; const finished = new Promise(r => done = r);
+  const add = t => { t = plain(t); if (!/[\p{L}\p{N}]/u.test(t) || total > 1500 || n !== talkN) return; if (total + t.length > 1500 && total) { total = 1501; return; } total += t.length; jobs.push({ t: t.slice(0, 1500) }); ahead(); wakeVoice?.(); };
+  const ahead = () => { if (gem) jobs.slice(0, 2).forEach(j => j.ask ||= ttsAsk(j.t)); };
+  const feed = (text, end) => {
+    for (;;) {
+      const rest = text.slice(from); if (!rest.trim()) break; if (end) { add(rest); from = 0; return; }
+      if ((rest.match(/```/g) || []).length % 2) return;
+      let cut = 0; for (const m of rest.matchAll(/(?<!\d)[.!?…]["”’)*]*\s+|\n+/g)) { const e = m.index + m[0].length; if (e < 12) continue; cut = e; if (first || !gem) break; }
+      if (!cut || (gem && !first && cut < 110)) return; first = false; add(rest.slice(0, cut)); from += cut;
+    }
+    if (end) from = 0;
+  };
+  (async () => {
+    while (n === talkN) {
+      const j = jobs.shift(); if (!j) { if (closed) break; if (state === 'speaking' && run) setState('thinking'); await new Promise(r => wakeVoice = r); continue; }
+      if (state !== 'speaking') { hear.pause(); setState('speaking'); } if (timing && !timing.voice) timing.voice = performance.now(); ahead();
+      if (gem) try { await sayGemini(j.ask || ttsAsk(j.t), n); continue; } catch (e) { if (n !== talkN) break; gem = false; toast(e.status === 429 ? 'Gemini ses kotası doldu, tarayıcı sesine geçtim.' : 'Gemini sesi alınamadı, tarayıcı sesine geçtim.'); }
+      await sayBrowser(j.t, n);
+    }
+    if (n === talkN) { cancelAnimationFrame(meterRaf); setState('idle'); } done();
+  })();
+  return { feed, end() { closed = true; wakeVoice?.(); }, finished };
+}
+function speak(text) { if (!S.speak) { hush(); setState('idle'); return Promise.resolve(); } const v = voice(); v.feed(text, true); v.end(); return v.finished; }
+async function sayGemini({ r: ask, ctl }, n) {
+  const c = audio(); an ||= (() => { const a = c.createAnalyser(); a.fftSize = 256; a.smoothingTimeConstant = .7; a.connect(c.destination); return a; })();
+  const stopP = new Promise(r => endTalk = r), r = await ask;
   let at = 0, left = new Uint8Array(0), any = false; meter(an);
   const play = (u8, rate) => {
     let o = 0; if (!any && u8[0] === 82 && u8[1] === 73 && u8[2] === 70 && u8[3] === 70) { const v = new DataView(u8.buffer, u8.byteOffset); rate = v.getUint32(24, true); o = 44; for (let i = 12; i < Math.min(u8.length - 8, 400); i++) if (u8[i] === 100 && u8[i + 1] === 97 && u8[i + 2] === 116 && u8[i + 3] === 97) { o = i + 8; break; } }
@@ -318,12 +361,12 @@ async function sayGemini(text, n) {
     const s = c.createBufferSource(); s.buffer = b; s.connect(an); at = Math.max(at, c.currentTime + .06); s.start(at); at += b.duration; srcs.push(s); any = true;
   };
   for await (const e of sse(r)) { if (n !== talkN) return; if (e.error) { if (any) break; throw Error(e.error.message); } const parts = e.event_type === 'step.delta' && e.delta.type === 'audio' ? [e.delta] : e.event_type === 'step.start' ? (e.step.content || []).filter(x => x.type === 'audio') : []; for (const p of parts) if (p.data) play(Uint8Array.from(atob(p.data), ch => ch.charCodeAt(0)), p.sample_rate || p.rate || 24000); }
-  if (!any) throw Error('Ses gelmedi'); await Promise.race([new Promise(r => setTimeout(r, Math.max(0, at - c.currentTime) * 1000 + 80)), stopP]);
+  if (!any) throw Error('Ses gelmedi'); await Promise.race([new Promise(r => setTimeout(r, Math.max(0, at - c.currentTime) * 1000 + 20)), stopP]); ttsJobs.delete(ctl);
 }
 function sayBrowser(text, n) {
-  const sy = window.speechSynthesis; if (!sy) return Promise.resolve(); let hit = 0; const v = sy.getVoices().find(v => v.lang.startsWith('tr'));
+  const sy = window.speechSynthesis; if (!sy) return Promise.resolve(); let hit = 0; cancelAnimationFrame(meterRaf); const v = sy.getVoices().find(v => v.lang.startsWith('tr'));
   (function f() { if (n !== talkN) return; hit *= .93; const t = performance.now() / 1000, k = .25 + hit * .6; Core.level(k); Core.bands(Array.from({ length: 16 }, (_, i) => k * (.5 + .5 * Math.sin(t * (5 + i * .7) + i * 2)))); meterRaf = requestAnimationFrame(f); })();
-  const parts = text.match(/[^.!?\n]+[.!?\n]*/g) || [text]; return new Promise(res => { endTalk = res; let left = parts.length; const one = () => { if (!--left) res(); }; parts.forEach(p => { const u = new SpeechSynthesisUtterance(p.trim()); u.lang = 'tr-TR'; if (v) u.voice = v; u.pitch = .85; u.rate = 1.05; u.onboundary = u.onstart = () => hit = 1; u.onend = u.onerror = one; sy.speak(u); }); });
+  const parts = text.split(/(?<=(?<!\d)[.!?…])\s+|\n+/).filter(p => p.trim()); return new Promise(res => { endTalk = res; let left = parts.length; if (!left) return res(); const one = () => { if (!--left) res(); }; parts.forEach(p => { const u = new SpeechSynthesisUtterance(p.trim()); u.lang = 'tr-TR'; if (v) u.voice = v; u.pitch = .85; u.rate = 1.05; u.onboundary = u.onstart = () => hit = 1; u.onend = u.onerror = one; sy.speak(u); }); });
 }
 
 /* ---------- Dinleme ---------- */
@@ -405,7 +448,7 @@ $('#look').onclick = () => $('#hello').close();
 const THEMES = [['arc', 'Ark', '#3fc3f5'], ['mark', 'Zırh', '#ff7a4d'], ['stealth', 'Gölge', '#a9b8cc'], ['gamma', 'Gama', '#3fe0a0']];
 THEMES.forEach(([k, n, c]) => { const b = el('button'); b.type = 'button'; b.dataset.k = k; const i = el('i'); i.style.background = c; b.append(i, n); b.onclick = () => { S.theme = k; saveS(); theme(); marks(); }; $('#themes').append(b); }); const marks = () => document.querySelectorAll('#themes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === S.theme));
 const fill = (s, l, v) => s.replaceChildren(...[...new Set([v, ...l])].map(m => new Option(m, m)));
-$('#setBtn').onclick = () => { if (!KEY) return $('#hello').showModal(); fill($('#mSel'), chatModels(), S.model); fill($('#iSel'), imgModels(), S.imgModel); document.querySelectorAll('[data-s]').forEach(i => i.type === 'checkbox' ? i.checked = S[i.dataset.s] : i.value = S[i.dataset.s]); marks(); drawMem(); $('#prefMsg').textContent = ''; $('#prefs').showModal(); };
+$('#setBtn').onclick = () => { if (!KEY) return $('#hello').showModal(); fill($('#mSel'), chatModels(), S.model); fill($('#iSel'), imgModels(), S.imgModel); document.querySelectorAll('[data-s]').forEach(i => i.type === 'checkbox' ? i.checked = S[i.dataset.s] : i.value = S[i.dataset.s]); marks(); drawMem(); const ms = t => t ? nf((t - timing.start) / 1000, 1) + ' sn' : 'yok'; $('#speed').textContent = timing?.text ? `Son yanıt: ilk yazı ${ms(timing.text)}, ilk ses ${ms(timing.voice)}` : ''; $('#prefMsg').textContent = ''; $('#prefs').showModal(); };
 function drawMem() { const u = $('#mem'); u.textContent = ''; if (!D.memory.length) u.append(el('p', 'none', 'Henüz bir şey yok. “Kahveyi şekersiz içtiğimi hatırla” gibi söyleyebilirsin.')); D.memory.forEach(m => { const l = el('li', '', m.text + ' '), b = el('button', 'lnk', 'Unut'); b.style.color = 'var(--arc)'; b.onclick = () => { D.memory = D.memory.filter(x => x !== m); save('memory'); drawMem(); }; l.append(b); u.append(l); }); }
 $('#prefsOk').onclick = async () => { const k = $('#key1').value.trim(), oldM = S.model, city = S.city; if (k) try { await connect(k, !!store.get('key', '')); $('#key1').value = ''; } catch (e) { $('#prefMsg').textContent = e.message; return; } document.querySelectorAll('[data-s]').forEach(i => S[i.dataset.s] = i.type === 'checkbox' ? i.checked : i.value.trim()); saveS(); if (oldM !== S.model) { prevId = null; keep(); } if (city !== S.city) railWx(); $('#prefs').close(); toast('Kaydedildi'); };
 $('#exp').onclick = () => { const a = el('a'); a.href = URL.createObjectURL(new Blob([history.map(h => `${h.r === 'user' ? 'Sen' : 'Jarvis'}:\n${h.t}`).join('\n\n')], { type: 'text/plain' })); a.download = 'jarvis-konusma.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };

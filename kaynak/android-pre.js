@@ -21,3 +21,4 @@ const nSave = (name, blob) => { const f = new FileReader(); f.onload = () => { c
 const nBlob = u => { if (!u.startsWith('data:')) return fetch(u).then(r => r.blob()); const [h, b] = u.split(','); return Promise.resolve(new Blob([Uint8Array.from(atob(b), c => c.charCodeAt(0))], { type: h.slice(5).split(';')[0] })); };
 const nClick = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { this.download ? nBlob(this.href).then(b => nSave(this.download, b)) : nClick.call(this); };
 document.addEventListener('click', e => { const a = e.target.closest?.('a[download]'); if (a) { e.preventDefault(); a.click(); } }, true);
+window.jarvisCanSay = () => N.canSpeak();

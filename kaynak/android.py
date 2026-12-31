@@ -13,7 +13,7 @@ a=rep(a,"Tarayıcının adres çubuğundan izin ver.","Android ayarlarında Jarv
 a=rep(a,"'Tarayıcının konuşma tanıma servisine ulaşılamadı.'); }","'Konuşma tanıma servisine ulaşılamadı.'); } else if (e.error === 'language') { blocked = true; toast('Telefonda Türkçe konuşma tanıma yok. Google uygulamasından Türkçeyi ekle.'); }")
 a=rep(a,"/* ---------- Açılış ---------- */",r('android-post.js')+"\n/* ---------- Açılış ---------- */")
 a+="\nif (location.hash === '#dinle') setTimeout(() => window.jarvisAssist(), 1200);\n"
-p=r('page.html').replace('Tarayıcı, kotasız','Telefonun sesi, kotasız').replace('yalnızca bu tarayıcıda durur','yalnızca bu telefonda durur').replace('Ortak bilgisayarda kapat','Telefonu paylaşıyorsan kapat')
+p=r('page.html').replace('Tarayıcı sesi, en hızlı','Telefonun sesi, en hızlı').replace('yalnızca bu tarayıcıda durur','yalnızca bu telefonda durur').replace('Ortak bilgisayarda kapat','Telefonu paylaşıyorsan kapat')
 a=a.replace('tarayıcı sesine geçtim','telefonun sesine geçtim').replace('bu tarayıcıdan silinecek','bu telefondan silinecek')
 h=p.replace('/*FONTS*/',font).replace('/*CSS*/',r('app.css')).replace('/*JS*/',"'use strict';\n"+r('core.js')+r('android-pre.js')+a)
 os.makedirs('../jarvis-android/assets',exist_ok=True)
