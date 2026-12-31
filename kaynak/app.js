@@ -1,4 +1,5 @@
 /* ---------- Yardımcılar ve kalıcı veriler ---------- */
+const VERSION = '1.2', REPO = 'volkanyildiz55ster/jarvis-benzeri-ai-studio-asistan';
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const API = 'https://generativelanguage.googleapis.com/v1beta';
@@ -6,8 +7,8 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('jarvis.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('jarvis.' + k, JSON.stringify(v)); } catch { toast('Tarayıcı depolaması dolu ya da kapalı, bu değişiklik kaydedilmedi.'); } }
 };
-const S = Object.assign({ name: '', city: 'İstanbul', theme: 'arc', tts: 'browser', voice: 'Charon', speak: true, loop: false, wake: false, fx: true, model: 'gemini-helium', think: 'minimal', imgModel: 'gemini-nano-banana-3' }, store.get('settings', {}));
-if (S.v !== 2) { S.v = 2; S.think = 'minimal'; S.tts = 'browser'; }        // eski kurulumları hızlı ayarlara geçir
+const S = Object.assign({ name: '', city: 'İstanbul', theme: 'arc', tts: 'browser', voice: 'Charon', speak: true, loop: false, wake: false, fx: true, look: true, model: 'gemini-helium', think: 'minimal', imgModel: 'gemini-nano-banana-3' }, store.get('settings', {}));
+if (S.v !== 3) { S.v = 3; S.think = 'minimal'; }        // eski kurulumları hızlı ayarlara geçir
 let timing = null; const noMinimal = new Set(), depth = d => d === 'minimal' && noMinimal.has(S.model) ? 'low' : d;
 const D = { tasks: store.get('tasks', []), notes: store.get('notes', []), memory: store.get('memory', []), timers: store.get('timers', []) };
 let KEY = store.get('key', '') || sessionStorage.getItem('jarvis.key') || '';
@@ -27,7 +28,7 @@ function setState(s, sub = '') {
   $('#sendBtn').title = s === 'thinking' || s === 'speaking' ? 'Durdur' : 'Gönder'; $('#sendBtn').setAttribute('aria-label', $('#sendBtn').title);
   $('#sendBtn path').setAttribute('d', s === 'thinking' || s === 'speaking' ? 'M6 6h10v10H6z' : 'M11 18V4M5 10l6-6 6 6');
 }
-const theme = () => { document.documentElement.dataset.theme = S.theme; Core.colour(); };
+const theme = () => { document.documentElement.dataset.theme = S.theme; document.documentElement.dataset.look = S.look ? 'full' : 'calm'; Core.colour(); };
 
 /* ---------- Ses efektleri ---------- */
 let ac; const audio = () => { ac ||= new (window.AudioContext || webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); return ac; };
@@ -130,9 +131,12 @@ const WMO = c => c === 0 ? 'Açık' : c <= 2 ? 'Az bulutlu' : c === 3 ? 'Kapalı
 async function getJ(u) { let r; try { r = await fetch(u, { signal: AbortSignal.timeout(12000) }); } catch { throw Error('Servise ulaşılamadı.'); } if (!r.ok) throw Error(`Servis ${r.status} hatası verdi.`); return r.json(); }
 async function weather(city) {
   const g = (await getJ(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=tr&name=${encodeURIComponent(city)}`)).results?.[0]; if (!g) throw Error(`“${city}” bulunamadı.`);
-  const w = await getJ(`https://api.open-meteo.com/v1/forecast?latitude=${g.latitude}&longitude=${g.longitude}&timezone=auto&forecast_days=5&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max`);
+  return forecast(g.latitude, g.longitude, g.name);
+}
+async function forecast(lat, lon, name) {
+  const w = await getJ(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&timezone=auto&forecast_days=5&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max`);
   const c = w.current, d = w.daily, i0 = Math.max(0, w.hourly.time.findIndex(t => t >= c.time.slice(0, 13)));
-  return { sehir: g.name, sicaklik: c.temperature_2m, hissedilen: c.apparent_temperature, nem: c.relative_humidity_2m, ruzgar_kmh: c.wind_speed_10m, durum: WMO(c.weather_code), saatlik: w.hourly.temperature_2m.slice(i0, i0 + 24), gunler: d.time.map((t, i) => ({ tarih: t, durum: WMO(d.weather_code[i]), max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], yagis: d.precipitation_probability_max[i] })) };
+  return { sehir: name, sicaklik: c.temperature_2m, hissedilen: c.apparent_temperature, nem: c.relative_humidity_2m, ruzgar_kmh: c.wind_speed_10m, durum: WMO(c.weather_code), saatlik: w.hourly.temperature_2m.slice(i0, i0 + 24), gunler: d.time.map((t, i) => ({ tarih: t, durum: WMO(d.weather_code[i]), max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], yagis: d.precipitation_probability_max[i] })) };
 }
 function wxCard(w) {
   const v = w.saatlik, lo = Math.min(...v), hi = Math.max(...v), pt = v.map((t, i) => `${(i / (v.length - 1) * 360).toFixed(1)},${(62 - (t - lo) / ((hi - lo) || 1) * 48).toFixed(1)}`).join(' ');
@@ -142,8 +146,8 @@ function wxCard(w) {
   <div class="days">${w.gunler.map(g => `<div>${new Date(g.tarih + 'T12:00').toLocaleDateString('tr-TR', { weekday: 'short' })}<br>${nf(g.max)}° <small>${nf(g.min)}°</small></div>`).join('')}</div>`);
 }
 async function railWx() {
-  const b = $('#wx'); if (!S.city) { b.replaceChildren(el('p', 'none', 'Ayarlardan şehrini yaz.')); return; }
-  try { const w = await weather(S.city), d = w.gunler[0]; b.innerHTML = `<b>${nf(w.sicaklik)}°</b><p>${esc(w.durum)}, ${esc(w.sehir)}</p><p class="none">En yüksek ${nf(d.max)}°, en düşük ${nf(d.min)}°</p>`; } catch (e) { b.replaceChildren(el('p', 'none', 'Hava bilgisi alınamadı. ' + e.message)); }
+  const b = $('#wx'); if (!S.city && S.lat == null) { b.replaceChildren(el('p', 'none', 'Ayarlardan şehrini yaz ya da konumunu bul.')); return; }
+  try { const w = S.lat != null ? await forecast(S.lat, S.lon, S.city) : await weather(S.city), d = w.gunler[0]; b.innerHTML = `<b>${nf(w.sicaklik)}°</b><p>${esc(w.durum)}, ${esc(w.sehir)}</p><p class="none">En yüksek ${nf(d.max)}°, en düşük ${nf(d.min)}°</p>`; } catch (e) { b.replaceChildren(el('p', 'none', 'Hava bilgisi alınamadı. ' + e.message)); }
 }
 
 /* ---------- Gemini ---------- */
@@ -195,6 +199,107 @@ const O = (properties, required = Object.keys(properties)) => ({ type: 'object',
 const find = (k, q) => { q = q.toLocaleLowerCase('tr'); const i = D[k].find(x => (x.text || x.label).toLocaleLowerCase('tr').includes(q)); if (!i) throw Error(`“${q}” ile eşleşen kayıt yok. Mevcut: ${D[k].map(x => x.text || x.label).join('; ') || 'boş'}`); return i; };
 const safeUrl = u => { u = new URL(/^[a-z][a-z\d+.-]*:/i.test(u) ? u : 'https://' + u); if (!/^https?:$/.test(u.protocol)) throw Error('Yalnızca web adresleri açılabilir.'); return u.href; };
 function addTimer(ms, label) { if (!(ms > 0) || ms > 366 * 864e5) throw Error('Süre geçersiz.'); const now = Date.now(); D.timers.push({ id: uid(), label, from: now, at: now + ms }); save('timers'); if (window.Notification && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); return { ok: true, biter: new Date(now + ms).toLocaleString('tr-TR') }; }
+/* ---------- Konum ---------- */
+function locate() {
+  return new Promise((ok, no) => {
+    if (!navigator.geolocation) return no(Error('Bu cihaz konum bilgisini vermiyor.'));
+    navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }), e => no(Error(e.code === 1 ? 'Konum izni verilmedi. Telefon ayarlarından Jarvis için konumu aç.' : 'Konum alınamadı, tekrar dene.')), { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+  }).then(async p => {
+    try { const a = (await getJ(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=tr&zoom=10&lat=${p.lat}&lon=${p.lon}`)).address || {}; p.name = a.city || a.town || a.county || a.state || 'Bulunduğun yer'; }
+    catch { p.name = `${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}`; }
+    return p;
+  });
+}
+async function konum() { const p = await locate(); S.lat = p.lat; S.lon = p.lon; S.city = p.name; saveS(); railWx(); return p; }
+async function hereWeather() { if (S.lat == null) await konum(); return forecast(S.lat, S.lon, S.city); }
+
+/* ---------- Simülasyonlar: holo kartının içinde canlı çizilir ---------- */
+const SIMS = {
+  sarkac: {
+    ad: 'Sarkaç', ayar: v => Math.min(5, Math.max(0.3, v || 1)),
+    bilgi: L => `Uzunluk ${L} m. Küçük açılarda periyot yaklaşık ${(2 * Math.PI * Math.sqrt(L / 9.81)).toFixed(2)} sn. Sürtünme yok.`,
+    yeni: L => ({ L, th: 1.1, w: 0, iz: [] }),
+    adim(s, dt) { s.w -= (9.81 / s.L) * Math.sin(s.th) * dt; s.th += s.w * dt; s.iz.push(s.th); if (s.iz.length > 80) s.iz.shift(); },
+    ciz(g, s, W, H, c) {
+      const ox = W / 2, oy = 40, k = (H - 70) / (s.L * 1.15), at = th => [ox + Math.sin(th) * s.L * k, oy + Math.cos(th) * s.L * k];
+      g.globalAlpha = 0.25; g.strokeStyle = c; g.beginPath(); s.iz.forEach((th, i) => { const [x, y] = at(th); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.globalAlpha = 1;
+      const [x, y] = at(s.th); g.strokeStyle = c; g.lineWidth = 2; g.beginPath(); g.moveTo(ox, oy); g.lineTo(x, y); g.stroke();
+      g.fillStyle = c; g.beginPath(); g.arc(x, y, 14, 0, 7); g.fill();
+      g.fillStyle = 'rgba(143,180,198,.6)'; g.beginPath(); g.arc(ox, oy, 5, 0, 7); g.fill();
+    }
+  },
+  atis: {
+    ad: 'Atış', ayar: v => Math.min(89, Math.max(1, v || 45)),
+    bilgi: deg => { const r = deg * Math.PI / 180, R = 400 * Math.sin(2 * r) / 9.81, Hm = (20 * Math.sin(r)) ** 2 / 19.62; return `Hız 20 m/sn, açı ${deg}°. Hava direnci yok: menzil ${R.toFixed(1)} m, en yüksek nokta ${Hm.toFixed(1)} m.`; },
+    yeni: deg => { const r = deg * Math.PI / 180, v = 20, R = v * v * Math.sin(2 * r) / 9.81, Hm = (v * Math.sin(r)) ** 2 / 19.62; return { vx: v * Math.cos(r), vy: v * Math.sin(r), x: 0, y: 0, R, Hm, pts: [[0, 0]], done: false }; },
+    adim(s, dt) { if (s.done) return; s.vy -= 9.81 * dt; s.x += s.vx * dt; s.y += s.vy * dt; if (s.y <= 0) { s.y = 0; s.done = true; } s.pts.push([s.x, s.y]); },
+    bitti: s => s.done,
+    ciz(g, s, W, H, c) {
+      const sc = Math.min((W - 60) / Math.max(s.R, 1), (H - 70) / Math.max(s.Hm, 1)), X = x => 30 + x * sc, Y = y => H - 30 - y * sc;
+      g.strokeStyle = 'rgba(143,180,198,.35)'; g.beginPath(); g.moveTo(0, Y(0)); g.lineTo(W, Y(0)); g.stroke();
+      g.strokeStyle = c; g.lineWidth = 2; g.beginPath(); s.pts.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke();
+      const [x, y] = s.pts[s.pts.length - 1]; g.fillStyle = '#ffb547'; g.beginPath(); g.arc(X(x), Y(y), 7, 0, 7); g.fill();
+    }
+  },
+  yorunge: {
+    ad: 'Yörünge', ayar: v => Math.min(0.9, Math.max(0, v ?? 0.4)),
+    bilgi: e => `Eksantriklik ${e}. Yıldız odakta duruyor; gezegen eşit sürelerde eşit alan tarar (Kepler yasası). Periyot 2π birim.`,
+    yeni: e => ({ e, th: 0, h: Math.sqrt(1 - e * e) }),
+    adim(s, dt) { const r = (1 - s.e * s.e) / (1 + s.e * Math.cos(s.th)); s.th += s.h / (r * r) * dt; },
+    ciz(g, s, W, H, c) {
+      const sc = (Math.min(W, H) / 2 - 30) / (1 + s.e), P = (x, y) => [W / 2 + (x + s.e) * sc, H / 2 - y * sc];
+      g.strokeStyle = 'rgba(143,180,198,.35)'; g.beginPath();
+      for (let i = 0; i <= 180; i++) { const t = i / 180 * 2 * Math.PI, r = (1 - s.e * s.e) / (1 + s.e * Math.cos(t)), [x, y] = P(r * Math.cos(t), r * Math.sin(t)); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.stroke();
+      const r = (1 - s.e * s.e) / (1 + s.e * Math.cos(s.th)), [sx, sy] = P(0, 0), [x, y] = P(r * Math.cos(s.th), r * Math.sin(s.th));
+      g.fillStyle = '#ffb547'; g.beginPath(); g.arc(sx, sy, 9, 0, 7); g.fill();
+      g.fillStyle = c; g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill();
+    }
+  },
+  para_atma: {
+    ad: 'Para atma', ayar: v => Math.min(5000, Math.max(10, Math.round(v || 300))),
+    bilgi: n => `${n} atış. Tura oranı atış sayısı arttıkça 0,5'e yaklaşır (büyük sayılar yasası).`,
+    yeni: n => ({ n, k: 0, tura: 0, oran: [] }),
+    adim(s) { const b = Math.max(1, Math.ceil(s.n / 150)); for (let i = 0; i < b && s.k < s.n; i++) { s.k++; if (Math.random() < 0.5) s.tura++; s.oran.push(s.tura / s.k); } },
+    bitti: s => s.k >= s.n,
+    durum: s => `Şu an ${s.k} atış, tura oranı %${(100 * s.tura / Math.max(1, s.k)).toFixed(1).replace('.', ',')}.`,
+    ciz(g, s, W, H, c) {
+      const Y = v => H - 30 - v * (H - 60), X = i => 30 + i / Math.max(1, s.n - 1) * (W - 60);
+      g.strokeStyle = 'rgba(255,181,71,.6)'; g.setLineDash([6, 6]); g.beginPath(); g.moveTo(30, Y(0.5)); g.lineTo(W - 30, Y(0.5)); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = c; g.lineWidth = 2; g.beginPath(); s.oran.forEach((v, i) => i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))); g.stroke();
+    }
+  },
+  faiz: {
+    ad: 'Bileşik faiz', ayar: v => Math.min(40, Math.max(1, Math.round(v || 10))),
+    bilgi: y => `1000 birim, yıllık %8 bileşik faizle ${y} yılda yaklaşık ${Math.round(1000 * 1.08 ** y)} birim olur. Örnek hesap; gerçek oranlar değişir.`,
+    yeni: y => ({ y, yil: 0 }),
+    adim(s, dt) { s.yil = Math.min(s.y, s.yil + dt * 2); },
+    bitti: s => s.yil >= s.y,
+    durum: s => `${s.yil.toFixed(1).replace('.', ',')}. yılda ${Math.round(1000 * 1.08 ** s.yil)} birim.`,
+    ciz(g, s, W, H, c) {
+      const mx = 1000 * 1.08 ** s.y, X = t => 40 + t / s.y * (W - 80), Y = v => H - 30 - v / mx * (H - 70);
+      g.beginPath(); g.moveTo(X(0), Y(1000)); for (let t = 0; t <= s.yil + 1e-9; t += s.y / 200) g.lineTo(X(t), Y(1000 * 1.08 ** t)); g.lineTo(X(s.yil), Y(1000 * 1.08 ** s.yil));
+      g.strokeStyle = c; g.lineWidth = 2; g.stroke();
+      g.fillStyle = 'rgba(143,180,198,.6)'; g.font = '14px sans-serif'; g.fillText('1000', 40, Y(1000) - 8); g.fillText(`${s.y}. yıl`, W - 90, H - 8);
+    }
+  }
+};
+function simulasyon(tur, deger) {
+  const K = SIMS[tur], v = K.ayar(deger), h = holo(`<b class="simt"></b><canvas class="sim" width="640" height="300" role="img"></canvas><small class="simn"></small>`);
+  const cv = h.querySelector('canvas'), g = cv.getContext('2d'), info = h.querySelector('.simn'), s = K.yeni(v), t0 = performance.now(); let last = t0;
+  h.querySelector('.simt').textContent = K.ad;
+  const paint = () => { const c = getComputedStyle(document.documentElement).getPropertyValue('--arc').trim() || '#3fc3f5'; g.clearRect(0, 0, cv.width, cv.height); K.ciz(g, s, cv.width, cv.height, c); info.textContent = K.bilgi(v) + (K.durum ? ' ' + K.durum(s) : ''); };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { for (let i = 0; i < 400; i++) K.adim(s, 0.05); return paint(); }
+  const frame = now => {
+    if (!cv.isConnected) return;
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    for (let i = 0; i < 4; i++) K.adim(s, dt / 4);
+    paint();
+    if (!K.bitti?.(s) && now - t0 < 60000) requestAnimationFrame(frame);
+  };
+  paint(); requestAnimationFrame(frame);
+}
+
 const TOOLS = {
   web_ara: ['İnternette araştırıyor', 'Google’da güncel bilgi, haber, fiyat, skor, kişi veya olay araştırır.', O({ sorgu: str('Eksiksiz, tek başına anlaşılır araştırma sorusu') }), async (a, sig) => {
     const j = await post({ model: S.model, store: false, input: a.sorgu, system_instruction: `Bugün ${new Date().toLocaleDateString('tr-TR')}. Google ile araştır, Türkçe ve olgulara dayalı kısa bir özet yaz.`, tools: [{ type: 'google_search' }], generation_config: { thinking_level: depth('minimal') } }, sig);
@@ -202,7 +307,9 @@ const TOOLS = {
     if (src.size || sug.length) { const h = holo(`Kaynaklar<div class="src">${[...src].slice(0, 6).map(([u, t]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`).join('')}</div>`); if (sug[0]) { const f = el('iframe', 'sugg'); f.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox'); f.title = 'Google arama önerileri'; f.srcdoc = '<base target="_blank">' + sug[0]; h.append(f); } }
     return { ozet: outText(j) || 'Sonuç bulunamadı.', kaynaklar: [...src.values()].slice(0, 6) };
   }],
-  hava_durumu: ['Havaya bakıyor', 'Bir şehrin anlık havasını ve 5 günlük tahminini getirir.', O({ sehir: str('Şehir adı') }), async a => { const w = await weather(a.sehir); wxCard(w); const { saatlik, ...r } = w; return r; }],
+  konum_bul: ['Konumu buluyor', 'Telefonun veya tarayıcının konumunu bulur. Hava durumu ve yerel bilgiler için kullanılır.', O({}), async () => { const p = await konum(); return { konum: p.name, enlem: +p.lat.toFixed(4), boylam: +p.lon.toFixed(4) }; }],
+  simulasyon: ['Simülasyon hazırlıyor', 'Sarkaç, atış, yörünge, para atma ve bileşik faiz gibi canlı simülasyonlar gösterir. deger: sarkaçta uzunluk (m), atışta açı (derece), yörüngede eksantriklik (0-0.9), para atışında atış sayısı, faizde yıl sayısı.', O({ tur: { type: 'string', enum: Object.keys(SIMS) }, deger: num('İsteğe bağlı sayı') }, ['tur']), async a => { if (!SIMS[a.tur]) throw Error('Bu simülasyon yok.'); simulasyon(a.tur, a.deger); return { ok: true, bilgi: 'Simülasyon ekranda.' }; }],
+  hava_durumu: ['Havaya bakıyor', 'Bir şehrin anlık havasını ve 5 günlük tahminini getirir.', O({ sehir: str('Şehir adı; boş bırakılırsa bulunduğun yer') }, []), async a => { const w = a.sehir ? await weather(a.sehir) : await hereWeather(); wxCard(w); const { saatlik, ...r } = w; return r; }],
   doviz: ['Kurlara bakıyor', 'Döviz çevirir, günlük referans kuruyla.', O({ miktar: num('Miktar'), kaynak: str('ISO kodu, ör. USD'), hedef: str('ISO kodu, ör. TRY') }), async a => {
     const f = a.kaynak.toUpperCase(), t = a.hedef.toUpperCase(); if (!/^[A-Z]{3}$/.test(f + '') || !/^[A-Z]{3}$/.test(t)) throw Error('Para birimi kodu geçersiz.'); const j = await getJ('https://open.er-api.com/v6/latest/' + f), k = j.rates?.[t]; if (!k) throw Error('Bu para birimi bulunamadı.');
     holo(`${nf(a.miktar, 2)} ${f}<div class="big">${nf(a.miktar * k, 2)}</div><div class="foot"><span>${t}</span><small>1 ${f} = ${nf(k, 4)} ${t}, günlük kur</small></div>`); return { sonuc: a.miktar * k, kur: k, guncelleme: j.time_last_update_utc }; }],
@@ -316,57 +423,39 @@ const keep = () => { history = history.slice(-80); store.set('history', history)
 
 /* ---------- Konuşma sesi ---------- */
 let talkN = 0, srcs = [], an, meterRaf, endTalk;
-function hush() { talkN++; ttsJobs.forEach(c => c.abort()); ttsJobs.clear(); wakeVoice?.(); wakeVoice = null; srcs.forEach(s => { try { s.stop(); } catch {} }); srcs = []; window.speechSynthesis?.cancel(); cancelAnimationFrame(meterRaf); endTalk?.(); endTalk = null; }
+function hush() { talkN++; wakeVoice?.(); wakeVoice = null; srcs.forEach(s => { try { s.stop(); } catch {} }); srcs = []; window.speechSynthesis?.cancel(); cancelAnimationFrame(meterRaf); endTalk?.(); endTalk = null; }
 function meter(node) { const b = new Uint8Array(node.frequencyBinCount); cancelAnimationFrame(meterRaf); (function f() { node.getByteFrequencyData(b); let s = 0; const o = []; for (let i = 0; i < 16; i++) { const v = b[2 + i * 3] / 255; o.push(v); s += v; } Core.level(s / 16 * 1.5); Core.bands(o); meterRaf = requestAnimationFrame(f); })(); }
-const ttsJobs = new Set(); let wakeVoice;
-const useGemini = () => KEY && (S.tts === 'gemini' || (window.jarvisCanSay ? !jarvisCanSay() : !window.speechSynthesis || (speechSynthesis.getVoices().length > 0 && !speechSynthesis.getVoices().some(v => v.lang.startsWith('tr')))));
-function ttsAsk(text) {
-  const ctl = new AbortController(); ttsJobs.add(ctl);
-  const r = call('interactions?alt=sse', { model: 'gemini-3.8-flash-tts', store: false, stream: true, input: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style: 'sakin, kendinden emin, hafif esprili ve kibar bir asistan' }] }], response_format: { type: 'audio' }, generation_config: { speech_config: [{ voice: S.voice }] } }, ctl.signal);
-  r.catch(() => {}); return { r, ctl };
-}
-/* Metin gelirken cümle cümle konuşur; sıradaki cümlenin sesi öncekiler çalarken hazırlanır. */
+/* Cümleler sıraya girer; biri konuşulurken sonrakinin sırası beklenir. Ses: cihazın kendi ses motoru. */
+let wakeVoice = null;
 function voice() {
-  hush(); const n = talkN, jobs = []; let from = 0, total = 0, closed = false, gem = useGemini(), first = true, done; const finished = new Promise(r => done = r);
-  const add = t => { t = plain(t); if (!/[\p{L}\p{N}]/u.test(t) || total > 1500 || n !== talkN) return; if (total + t.length > 1500 && total) { total = 1501; return; } total += t.length; jobs.push({ t: t.slice(0, 1500) }); ahead(); wakeVoice?.(); };
-  const ahead = () => { if (gem) jobs.slice(0, 2).forEach(j => j.ask ||= ttsAsk(j.t)); };
+  hush(); const n = talkN, jobs = []; let from = 0, total = 0, closed = false, done; const finished = new Promise(r => done = r);
+  const add = t => { t = plain(t); if (!/[\p{L}\p{N}]/u.test(t) || total > 1500 || n !== talkN) return; total += t.length; jobs.push(t.slice(0, 1500)); wakeVoice?.(); };
   const feed = (text, end) => {
     for (;;) {
       const rest = text.slice(from); if (!rest.trim()) break; if (end) { add(rest); from = 0; return; }
       if ((rest.match(/```/g) || []).length % 2) return;
-      let cut = 0; for (const m of rest.matchAll(/(?<!\d)[.!?…]["”’)*]*\s+|\n+/g)) { const e = m.index + m[0].length; if (e < 12) continue; cut = e; if (first || !gem) break; }
-      if (!cut || (gem && !first && cut < 110)) return; first = false; add(rest.slice(0, cut)); from += cut;
+      let cut = 0; for (const m of rest.matchAll(/(?<!\d)[.!?…]["”’)*]*\s+|\n+/g)) { const e = m.index + m[0].length; if (e >= 12) { cut = e; break; } }
+      if (!cut) return; add(rest.slice(0, cut)); from += cut;
     }
     if (end) from = 0;
   };
   (async () => {
     while (n === talkN) {
-      const j = jobs.shift(); if (!j) { if (closed) break; if (state === 'speaking' && run) setState('thinking'); await new Promise(r => wakeVoice = r); continue; }
-      if (state !== 'speaking') { hear.pause(); setState('speaking'); } if (timing && !timing.voice) timing.voice = performance.now(); ahead();
-      if (gem) try { await sayGemini(j.ask || ttsAsk(j.t), n); continue; } catch (e) { if (n !== talkN) break; gem = false; toast(e.status === 429 ? 'Gemini ses kotası doldu, tarayıcı sesine geçtim.' : 'Gemini sesi alınamadı, tarayıcı sesine geçtim.'); }
-      await sayBrowser(j.t, n);
+      const t = jobs.shift();
+      if (t == null) { if (closed) break; if (state === 'speaking' && run) setState('thinking'); await new Promise(r => wakeVoice = r); wakeVoice = null; continue; }
+      if (state !== 'speaking') { hear.pause(); setState('speaking'); }
+      if (timing && !timing.voice) timing.voice = performance.now();
+      await sayBrowser(t, n);
     }
     if (n === talkN) { cancelAnimationFrame(meterRaf); setState('idle'); } done();
   })();
   return { feed, end() { closed = true; wakeVoice?.(); }, finished };
 }
 function speak(text) { if (!S.speak) { hush(); setState('idle'); return Promise.resolve(); } const v = voice(); v.feed(text, true); v.end(); return v.finished; }
-async function sayGemini({ r: ask, ctl }, n) {
-  const c = audio(); an ||= (() => { const a = c.createAnalyser(); a.fftSize = 256; a.smoothingTimeConstant = .7; a.connect(c.destination); return a; })();
-  const stopP = new Promise(r => endTalk = r), r = await ask;
-  let at = 0, left = new Uint8Array(0), any = false; meter(an);
-  const play = (u8, rate) => {
-    let o = 0; if (!any && u8[0] === 82 && u8[1] === 73 && u8[2] === 70 && u8[3] === 70) { const v = new DataView(u8.buffer, u8.byteOffset); rate = v.getUint32(24, true); o = 44; for (let i = 12; i < Math.min(u8.length - 8, 400); i++) if (u8[i] === 100 && u8[i + 1] === 97 && u8[i + 2] === 116 && u8[i + 3] === 97) { o = i + 8; break; } }
-    const d = new Uint8Array(left.length + u8.length - o); d.set(left); d.set(u8.subarray(o), left.length); const k = d.length >> 1; left = d.slice(k * 2); if (!k) return; const v = new DataView(d.buffer), b = c.createBuffer(1, k, rate), f = b.getChannelData(0); for (let i = 0; i < k; i++) f[i] = v.getInt16(i * 2, true) / 32768;
-    const s = c.createBufferSource(); s.buffer = b; s.connect(an); at = Math.max(at, c.currentTime + .06); s.start(at); at += b.duration; srcs.push(s); any = true;
-  };
-  for await (const e of sse(r)) { if (n !== talkN) return; if (e.error) { if (any) break; throw Error(e.error.message); } const parts = e.event_type === 'step.delta' && e.delta.type === 'audio' ? [e.delta] : e.event_type === 'step.start' ? (e.step.content || []).filter(x => x.type === 'audio') : []; for (const p of parts) if (p.data) play(Uint8Array.from(atob(p.data), ch => ch.charCodeAt(0)), p.sample_rate || p.rate || 24000); }
-  if (!any) throw Error('Ses gelmedi'); await Promise.race([new Promise(r => setTimeout(r, Math.max(0, at - c.currentTime) * 1000 + 20)), stopP]); ttsJobs.delete(ctl);
-}
 function sayBrowser(text, n) {
   const sy = window.speechSynthesis; if (!sy) return Promise.resolve(); let hit = 0; cancelAnimationFrame(meterRaf); const v = sy.getVoices().find(v => v.lang.startsWith('tr'));
   (function f() { if (n !== talkN) return; hit *= .93; const t = performance.now() / 1000, k = .25 + hit * .6; Core.level(k); Core.bands(Array.from({ length: 16 }, (_, i) => k * (.5 + .5 * Math.sin(t * (5 + i * .7) + i * 2)))); meterRaf = requestAnimationFrame(f); })();
-  const parts = text.split(/(?<=(?<!\d)[.!?…])\s+|\n+/).filter(p => p.trim()); return new Promise(res => { endTalk = res; let left = parts.length; if (!left) return res(); const one = () => { if (!--left) res(); }; parts.forEach(p => { const u = new SpeechSynthesisUtterance(p.trim()); u.lang = 'tr-TR'; if (v) u.voice = v; u.pitch = .85; u.rate = 1.05; u.onboundary = u.onstart = () => hit = 1; u.onend = u.onerror = one; sy.speak(u); }); });
+  const parts = text.split(/(?<=(?<!\d)[.!?…])\s+|\n+/).filter(p => p.trim()); return new Promise(res => { endTalk = res; let left = parts.length; if (!left) return res(); const one = () => { if (!--left) res(); }; parts.forEach(p => { const u = new SpeechSynthesisUtterance(p.trim()); u.lang = 'tr-TR'; if (v) u.voice = v; u.pitch = .85; u.rate = 1.05; u.onboundary = u.onstart = () => hit = 1; const once = (() => { let d = false; return () => { if (!d) { d = true; one(); } }; })(); u.onend = u.onerror = once; setTimeout(once, p.length * 120 + 3000); sy.speak(u); }); });
 }
 
 /* ---------- Dinleme ---------- */
@@ -450,9 +539,24 @@ THEMES.forEach(([k, n, c]) => { const b = el('button'); b.type = 'button'; b.dat
 const fill = (s, l, v) => s.replaceChildren(...[...new Set([v, ...l])].map(m => new Option(m, m)));
 $('#setBtn').onclick = () => { if (!KEY) return $('#hello').showModal(); fill($('#mSel'), chatModels(), S.model); fill($('#iSel'), imgModels(), S.imgModel); document.querySelectorAll('[data-s]').forEach(i => i.type === 'checkbox' ? i.checked = S[i.dataset.s] : i.value = S[i.dataset.s]); marks(); drawMem(); const ms = t => t ? nf((t - timing.start) / 1000, 1) + ' sn' : 'yok'; $('#speed').textContent = timing?.text ? `Son yanıt: ilk yazı ${ms(timing.text)}, ilk ses ${ms(timing.voice)}` : ''; $('#prefMsg').textContent = ''; $('#prefs').showModal(); };
 function drawMem() { const u = $('#mem'); u.textContent = ''; if (!D.memory.length) u.append(el('p', 'none', 'Henüz bir şey yok. “Kahveyi şekersiz içtiğimi hatırla” gibi söyleyebilirsin.')); D.memory.forEach(m => { const l = el('li', '', m.text + ' '), b = el('button', 'lnk', 'Unut'); b.style.color = 'var(--arc)'; b.onclick = () => { D.memory = D.memory.filter(x => x !== m); save('memory'); drawMem(); }; l.append(b); u.append(l); }); }
-$('#prefsOk').onclick = async () => { const k = $('#key1').value.trim(), oldM = S.model, city = S.city; if (k) try { await connect(k, !!store.get('key', '')); $('#key1').value = ''; } catch (e) { $('#prefMsg').textContent = e.message; return; } document.querySelectorAll('[data-s]').forEach(i => S[i.dataset.s] = i.type === 'checkbox' ? i.checked : i.value.trim()); saveS(); if (oldM !== S.model) { prevId = null; keep(); } if (city !== S.city) railWx(); $('#prefs').close(); toast('Kaydedildi'); };
+$('#prefsOk').onclick = async () => { const k = $('#key1').value.trim(), oldM = S.model, city = S.city; if (k) try { await connect(k, !!store.get('key', '')); $('#key1').value = ''; } catch (e) { $('#prefMsg').textContent = e.message; return; } document.querySelectorAll('[data-s]').forEach(i => S[i.dataset.s] = i.type === 'checkbox' ? i.checked : i.value.trim()); saveS(); if (oldM !== S.model) { prevId = null; keep(); } if (city !== S.city) { S.lat = S.lon = null; saveS(); railWx(); } theme(); $('#prefs').close(); toast('Kaydedildi'); };
 $('#exp').onclick = () => { const a = el('a'); a.href = URL.createObjectURL(new Blob([history.map(h => `${h.r === 'user' ? 'Sen' : 'Jarvis'}:\n${h.t}`).join('\n\n')], { type: 'text/plain' })); a.download = 'jarvis-konusma.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 $('#wipe').onclick = () => { if (!confirm('API anahtarı, konuşma, görevler, notlar, hafıza ve ayarlar bu tarayıcıdan silinecek. Devam edilsin mi?')) return; Object.keys(localStorage).filter(k => k.startsWith('jarvis.')).forEach(k => localStorage.removeItem(k)); sessionStorage.removeItem('jarvis.key'); location.reload(); };
+
+/* ---------- Konum ve güncelleme düğmeleri ---------- */
+$('#locBtn').onclick = async () => { $('#updMsg').textContent = 'Konum aranıyor…'; try { const p = await konum(); $('#updMsg').textContent = `Konumun: ${p.name}`; } catch (e) { $('#updMsg').textContent = e.message; } };
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+$('#updBtn').onclick = async () => {
+  const m = $('#updMsg'); m.textContent = 'Denetleniyor…'; m.replaceChildren();
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(12000) });
+    if (r.status === 404) { m.textContent = `Henüz yayımlanmış bir sürüm yok. Bu sürüm: ${VERSION}.`; return; }
+    if (!r.ok) throw Error('Sunucu hatası');
+    const j = await r.json(), tag = String(j.tag_name || '').replace(/^v/, '');
+    if (tag && newer(tag, VERSION)) { const a = el('a', 'lnk', `Yeni sürüm ${j.tag_name} var: indir`); a.href = j.html_url; a.onclick = e => { e.preventDefault(); window.open(j.html_url, '_blank', 'noopener'); }; m.append(a); }
+    else m.textContent = `En güncel sürümü kullanıyorsun (${VERSION}).`;
+  } catch { m.textContent = 'Güncelleme denetlenemedi. İnternet bağlantını kontrol et.'; }
+};
 
 /* ---------- Açılış ---------- */
 if (innerWidth <= 720) inp.placeholder = 'Jarvis’e yaz';

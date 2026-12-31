@@ -70,12 +70,10 @@
   <h2>Görünüm</h2>
   <div class="themes" id="themes"></div>
   <h2>Ses</h2>
-  <div class="two">
-    <label class="f"><span>Konuşma sesi</span><select data-s="tts"><option value="browser">Tarayıcı sesi, en hızlı</option><option value="gemini">Gemini sesi, daha doğal ama geç</option></select></label>
-    <label class="f"><span>Gemini ses karakteri</span><select data-s="voice"><option>Charon</option><option>Enceladus</option><option>Fenrir</option><option>Puck</option><option>Kore</option><option>Aoede</option></select></label>
-  </div>
+  <p class="sesnot">Sesli yanıt cihazın kendi ses motorunu kullanır. Kota ya da internet gerektirmez.</p>
   <label class="sw"><input type="checkbox" data-s="loop"><span>Karşılıklı konuşma<small>Yanıt bitince mikrofon kendiliğinden açılır.</small></span></label>
   <label class="sw"><input type="checkbox" data-s="fx"><span>Arayüz sesleri</span></label>
+  <label class="sw"><input type="checkbox" data-s="look"><span>Sahne efektleri<small>Tarama çizgileri ve parlama. Kapatırsan daha az işlemci harcar.</small></span></label>
   <h2>Yapay zekâ</h2>
   <div class="two">
     <label class="f"><span>Model</span><select data-s="model" id="mSel"></select></label>
@@ -84,6 +82,10 @@
     <label class="f"><span>API anahtarı</span><input id="key1" type="password" autocomplete="off" placeholder="Değiştirmek için yapıştır"></label>
   </div>
   <small id="speed" style="color:var(--mist)"></small>
+  <h2>Konum ve güncelleme</h2>
+  <div class="btns" style="margin-top:0"><button class="sec" id="locBtn">Konumumu bul</button><button class="sec" id="updBtn">Güncellemeleri denetle</button></div>
+  <div class="msg" id="updMsg" style="color:var(--mist);min-height:0"></div>
+  <small style="color:var(--mist)">Sürüm 1.2. Telefonda yeni sürüm, indirilip üstüne kurularak alınır.</small>
   <h2>Hafıza</h2>
   <ul id="mem" style="padding-left:1.2em"></ul>
   <div class="msg" id="prefMsg" role="alert"></div>
