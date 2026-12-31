@@ -1,4 +1,4 @@
-# jarvis-benzeri-ai-studio-asistan
+# jarvis-ai-studio-asistan
 
 Google AI Studio (Gemini) anahtarıyla çalışan, Türkçe konuşan, sesle yönetilen Jarvis benzeri asistan. Bilgisayarda tarayıcıda, telefonda Android uygulaması olarak çalışır.
 
